@@ -18,6 +18,14 @@ metadata:
 
 环境值（入口、SSH、kubeconfig、broker、镜像摘要、MIG 分片）是**可变的现场配置**，见 [references/platform-env.md](references/platform-env.md)，操作前先读并复核现场。已验证配置与故障细节见 [references/preview.md](references/preview.md)。
 
+## 核心原则：生产测试共享一套 NVIDIA 镜像（强制）
+
+- NVIDIA 模型 Worker 镜像**生产和测试共用一套**——一个模型只部署一个 Worker/Deployment，不存在「测试一套 + 生产一套」两套镜像。
+- 「测试 / 生产」只是墨契**平台侧（Hub）**的区别（两个 Hub、两套 vhost/凭据/对象存储），不是 NVIDIA Worker 侧的区别。同一个 Worker 按 MQ 任务来源选择对应 Hub 回调。
+- 原因：NVIDIA H200 资源紧张，不能一个模型部署两套。
+- 当前状态（2026-12）：墨契平台**测试环境已更新到 V6（protocol v3）**，**生产环境尚未更新到 V6**。所有新版模型的验证一律先在测试环境进行，生产平台侧保持不动，验证通过后再推进生产。
+- 更新模型时 Worker 镜像只改一份；「测试先验」是走测试 Hub 提交任务，而不是再起一套测试 Worker。
+
 ## When to Use
 
 - NVIDIA 模型试点、扩批、切换现有 Worker（切流）

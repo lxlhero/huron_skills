@@ -143,12 +143,24 @@ python3 scripts/verify_batch.py --pkg <交付包解压目录> --poll
 7. **空 inputs 模型**（evodiff、rfdiffusion2）：ZIP 里放 README.txt 占位，Hub 识别 1 个空输入任务。
 8. **GPU 模型耗时**：正例（尤其 rfdiffusion2/nise/ppiflow/pxdesign 等）可能几分钟到十几分钟，轮询要留足超时。
 
-## 后续扩展（预留，待补充）
+## 后续扩展（部分已验证）
 
-- **生产环境（10018）验证**：生产 Hub 尚未更新 V6，验证流程同上但入口/凭证/授权不同；验证前确认生产模型是否已切 V6。
+- **生产环境（10018）验证（已验证）**：
+  - 生产 V6 Hub 已部署（`/hub/v2/models/{model}/info` 等路由可用），但生产不公开 `/hub/v2/capabilities`（404，用 `/hub/v1/capabilities`）。
+  - 生产 token 获取：测试 token 在生产 401；用 **LDAP 登录** `POST /api/v1/auth/ldap/login`（`{"username":"liangxiuliang","password":"<AD密码>"}`，密码见 deploy-inference-platform local-access.json）拿 Hub token；或 gateway admin `admin/admin123` 登录 `/api/v1/auth/login`（仅管理接口）。
+  - **生产测试共享 worker 已实测**：test namespace 的 worker 同时订阅 `hub-production` 与 `hub-test` 两个 vhost（stdout 日志可见），生产任务经 `hub-production` vhost 被 test worker 消费；prd namespace 的 31 个 Deployment 保持 `replicas=0`（缩容）即可，无需单独启动生产 worker。
+  - 2026-12-21 生产 31 模型验证：24 成功 + 7 失败（失败集合与测试环境完全一致，见下）。
 - **C550 集群模型镜像**：C550 模型走 `/hub/v1/models/{model}`（`files/storage` 上传 + `/tasks` 提交，`@upload:`/`storage_id:` 引用），与 NVIDIA `/hub/v2` 不同，参考 `docs/user_manual/hub/科学模型 Hub 推理用户手册.md`。
-- **压力测试**：见 `deploy-inference-platform` 的压测报告路径与 `swe-multilang-verify-env` 相关技能；本 skill 预留批量并发提交/吞吐统计章节。
+- **压力测试**：见 `deploy-inference-platform` 的压测报告路径；预留批量并发提交/吞吐统计章节。
 - **SCP 化科学模型 Hub 接口测试**：预留，待接口定义。
+
+## 2026-12-21 验证结论（cef4e16e）
+
+测试 10019（25 个）+ 生产 10018（全部 31 个）验证，**失败集合完全一致**，7 个模型 `error_code=1001`（模型执行失败），与部署无关（worker 容器 `activate.py` 均为新版 `ff3d1286`，共享文件同步 + 重启已生效）：
+
+`antifold`（模型侧已知根因未证实）、`esmfold2-nvidia`（HF 路径 `/opt/esmfold2/hf` 配置错误）、`nise`、`openfold3`、`ppiflow`、`pxdesign`、`rfdiffusion2`（cef4e16e 声称修 Hydra 仍失败，需回传日志）。
+
+其余 24 个模型（含 Codex 此前更新的 dssp/foldseek/freesasa/gemmi/molprobity/us-align）均 `error_code=0` 通过。
 
 ## References
 

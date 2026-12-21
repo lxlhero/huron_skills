@@ -130,6 +130,8 @@ python3 scripts/verify_batch.py --pkg <交付包解压目录> --poll
 
 失败时记录：模型、task_id、请求体、finish 回调 JSON、HTTP 状态、artifact_s3_path、ZIP 文件列表。
 
+**1001 诊断的坑**：`result.message` 通常只有 `model command exited with code 1`（无细节）。worker 侧模型命令的 stderr 写在容器内日志，但路径不固定——`/run/moqi/logs/<tool>.log`（执行说明里写的）在 `kubectl exec` 时可能不存在（exit 2），需先 `ls /run/moqi/` 确认实际落盘位置，或直接请模型侧（NVIDIA 模型团队）从他们的环境取日志。`kubectl logs` 只看到 MQ 连接日志，看不到模型命令 stderr。所以 1001 失败的正确动作是：回传 task_id + error_code + 请求体，根因由模型侧定位。
+
 ## 关键坑
 
 1. **NVIDIA V6 用 `/hub/v2`，不是 `/hub/v1`**（`/hub/v1/models/{model}/tasks` 对 NVIDIA V6 模型返回 `409 use_v6`）。

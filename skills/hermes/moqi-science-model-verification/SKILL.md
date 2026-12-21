@@ -130,7 +130,9 @@ python3 scripts/verify_batch.py --pkg <交付包解压目录> --poll
 
 失败时记录：模型、task_id、请求体、finish 回调 JSON、HTTP 状态、artifact_s3_path、ZIP 文件列表。
 
-**1001 诊断的坑**：`result.message` 通常只有 `model command exited with code 1`（无细节）。worker 侧模型命令的 stderr 写在容器内日志，但路径不固定——`/run/moqi/logs/<tool>.log`（执行说明里写的）在 `kubectl exec` 时可能不存在（exit 2），需先 `ls /run/moqi/` 确认实际落盘位置，或直接请模型侧（NVIDIA 模型团队）从他们的环境取日志。`kubectl logs` 只看到 MQ 连接日志，看不到模型命令 stderr。所以 1001 失败的正确动作是：回传 task_id + error_code + 请求体，根因由模型侧定位。
+**1001 诊断的坑**：`result.message` 通常只有 `model command exited with code 1`（无细节）。worker 侧模型命令的 stderr 直接写到**容器 stdout**——现场是**逐模型独立容器**形态（`activate.py <tool> --run worker.py`），**不是**单容器 supervisor，所以 `/run/moqi/logs` 目录**不存在**，用 `kubectl logs <pod> | grep -iE 'Traceback|Error|Read-only'` 取失败 `details`。回传 task_id + error_code + 请求体 + 采集到的 stderr，根因由模型侧定位。
+
+**2026-12-21 已证实的失败根因模式**（cef4e16e）：5 个模型失败是「缓存/输出目录写到只读文件系统」——rfdiffusion2（Hydra `outputs/`）、openfold3（`/opt/openfold3-env/caches`）、ppiflow（`./logs_train`）、pxdesign（`./msa_cache`）、nise（boltz 预测未写盘）；另 antifold 是 `Cannot re-initialize CUDA in forked subprocess`（CPU 模型在 PRoot CUDA 环境下 fork 冲突），esmfold2 是 HF 权重路径非法。排查同类失败先 grep 这几类错误。
 
 ## 关键坑
 

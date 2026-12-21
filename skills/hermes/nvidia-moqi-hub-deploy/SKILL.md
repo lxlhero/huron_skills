@@ -79,6 +79,7 @@ metadata:
 8. ESMFold2 的 18 GB MIG 在容器内只报 16 GiB，原精度模型加载失败 → BF16 + CUDA autocast（峰值 13.43 GiB）；2048 残基在注意力分配阶段仍触发 CUDA allocator/NVML 错误，需回 71 GB。
 9. ColabFold 交付 adapter 的常驻入口按 Click 调用，随镜像版本用 argparse，冒烟报 TypeError → 保留按需模式。
 10. Boltz2 按需路径需 wrapper 关闭 MIG 不支持的融合内核。
+11. **模型侧更新 adapter 后必须同步更新 Deployment 的 `verify-release` init 容器**：部分模型（如 openfold3、esmfold2-nvidia）Deployment 带 `verify-release` init，其 `args[2]` 硬编码「预期 adapter 的 sha256」。模型侧提交新 adapter 后若不同步更新该哈希，重启即 `RuntimeError: release mismatch: adapter`（Init:CrashLoopBackOff）。修复：`kubectl patch deploy <m> -n test --type json -p '[{"op":"replace","path":"/spec/template/spec/initContainers/0/args/2","value":"<新adapter sha256>"}]'`。新哈希从 `/scp-data/moqi/<tool>/<tool>_adapter.py` 的 `sha256sum` 取。其余不带该 init 的模型直接 rollout restart 即可。
 
 ## Verification Checklist
 

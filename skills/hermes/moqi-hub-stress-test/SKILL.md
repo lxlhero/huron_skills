@@ -51,7 +51,7 @@ metadata:
 
 1. **停旧轮**：先 SIGTERM watchdog 再 SIGTERM 驱动（驱动优雅退出会写 journal），保留旧结果文件与在途记录；不要覆盖旧轮文件。停旧小时播报等会话 watch 进程。
 2. **回查积压**：`mq_backlog.py` 读 MQ 总积压；`round1_recheck.py` 回查旧轮超时/在途任务状态；等 MQ 积压降到阈值（实战用 ≤30）或最长等待（实战 2h）再开新轮；等待记录写入 `round2-start-context.json`。
-3. **配置模型池**：已验证通过的模型（62 个 = NVIDIA 29 + C550 33；新通过模型加入时改 `NVIDIA_MAP`/`C550_MODELS`）。NVIDIA 样例来自交付包 `pkg/samples/all31/<name>/success` + manifest parameters；C550 来自 `toolkit/<model>/{parameters.json,samples.zip}`。
+3. **配置模型池**：已验证通过的模型（2026-12-22 生产压测池 62 个 = NVIDIA 29 + C550 33；新通过模型加入时改 `NVIDIA_MAP`/`C550_MODELS`；pxdesign/nise/mmseqs 已在测试 Hub 通过、生产同步后池可扩至 65，pxdesign 单任务约 19 分钟需按容量加权）。NVIDIA 样例来自交付包 `pkg/samples/all31/<name>/success` + manifest parameters；C550 来自 `toolkit/<model>/{parameters.json,samples.zip}`。
 4. **冒烟**（测试 Hub 10019，避免压生产）：`stress_prod_r2.py --base-url http://10.12.111.133:10019 --only-models dssp,gemmi --total 3 --task-timeout 1 --stages 5:0 --smoke --result smoke-r2.jsonl`；验证结束后删除 smoke 文件（含 `.inflight/.meta/.tail` 与 `stress_r2_progress.json`）。测试 Hub 提交需 10019 LDAP token（生产 token 提交会 401）。
 5. **启动**：`python3 launch_watchdog_r2.py`（setsid 脱离会话；caffeinate 防 Mac 休眠）；watchdog 先 drain 阶段（每 60s 查 MQ、每 5min 回查 R1），满足条件后自动起驱动。
 6. **监控**：`cat stress_r2_watchdog.json`、`cat stress_r2_progress.json`、`tail stress_prod_r2.log`、`tail -1 round2_reports/alerts.log`；每 15 分钟 `round2_reports/stage_*.md` 自动产出；集中性异常写 `ALERT_*.md` 并在 log 打 `[ALERT]`。

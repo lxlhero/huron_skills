@@ -16,7 +16,7 @@ metadata:
 
 本 skill 覆盖墨契(Moqi) Hub 科学模型的**推理验证与复测**：正例验收、批量提交、结果查询与下载、1001 失败诊断、模型侧 adapter 更新后的 Hub 侧核对/重启/复测流程。**压力测试**单独见 `moqi-hub-stress-test`。
 
-当前范围（2026-12-22）：生产 / 测试 Hub V6（protocol v3），**NVIDIA 31 + C550 34 = 65 个注册模型**，NVIDIA 与 C550 共用同一套 `/hub/v2` 接口与 token（按 model_id 路由）。验证状态：**64/65 通过**，仅 `pxdesign` 待修（nise、mmseqs 已于 2026-12-22 通过）。
+当前范围（2026-12-22）：生产 / 测试 Hub V6（protocol v3），**NVIDIA 31 + C550 34 = 65 个注册模型**，NVIDIA 与 C550 共用同一套 `/hub/v2` 接口与 token（按 model_id 路由）。验证状态：**65/65 通过（2026-12-22 已全部覆盖；pxdesign 第五轮通过，nise 第四轮、mmseqs C550 通过；均待同步生产 Hub）**。
 
 凭据原则：token 只经环境变量 `HUB_TOKEN` 或 `~/.hermes/secrets/` 文件读取，**不写进 skill、脚本、git、日志或聊天**。
 
@@ -93,15 +93,15 @@ metadata:
 - antifold：CPU 模型在 PRoot CUDA 环境中 DataLoader fork 冲突（`Cannot re-initialize CUDA in forked subprocess`）→ spawn/单进程；后又出 DataLoader wrapper TypeError（已修）。
 - esmfold2-nvidia：HF 权重路径 `/opt/esmfold2/hf` 非法；第二轮改为按候选列表解析 `/scp-data/weights/esmfold2`（需权重目录含 config.json，且 verify-release args[2] 需同步）。
 - nise：早期 pynvml `NVMLError_NoPermission` → boltz 预测未写盘；第二轮 pynvml 兼容层仍漏 `nvmlDeviceGetMemoryInfo`；第四轮（commit d63facbb）修复后通过。
-- pxdesign 多轮递进：CUDA_HOME 缺失 → `which c++`（rootfs 无 /etc，`/usr/bin/c++` 指向 `/etc/alternatives/c++` 悬空）→ DeepSpeed 编译 `features.h` 缺失（rootfs `/usr/include` 未在 g++ 搜索路径）→ 当前：ProteinMPNN 子进程 Protenix `FusedLayerNorm` 缺 `fastfold_layer_norm_cuda` 触发 JIT，`layer_norm.py` 把 build_directory 硬编码到只读 site-packages 导致创建 lock 失败 `OSError [Errno 30] Read-only file system`（父流程表现为读空 JSON 的 JSONDecodeError）。建议 patch `protenix.model.layer_norm.torch_ext_compile.compile` 的 build_directory 到可写目录或预编译该扩展。
+- pxdesign 多轮递进：CUDA_HOME 缺失 → `which c++`（rootfs 无 /etc，`/usr/bin/c++` 指向 `/etc/alternatives/c++` 悬空）→ DeepSpeed 编译 `features.h` 缺失（rootfs `/usr/include` 未在 g++ 搜索路径）→ ProteinMPNN 子进程 Protenix `FusedLayerNorm` 缺 `fastfold_layer_norm_cuda` 触发 JIT，`layer_norm.py` 把 build_directory 硬编码到只读 site-packages 导致创建 lock 失败 `OSError [Errno 30] Read-only file system`（第五轮 commit a5219286 用 `MOQI_TORCH_BUILD_FALLBACK` + runtime `_install_torch_build_fallback` 修复后通过；全流程含首次编译约 19 分钟）。
 - colabfold-c550：偶发 1001，加载 `params_model_3_ptm.npz` 时 `zipfile.BadZipFile: Bad CRC-32`（随机成员）；文件本身校验通过、同 Pod 其他任务成功、`/pilot` 为 dtfs 只读挂载且仅此 Pod 挂载 → 只读 dtfs 高并发读偶发数据不一致（非模型/输入问题）；建议权重预载本地 emptyDir+sha256 或 CRC 重试，另已给存储侧排查材料（文档 `colabfold-c550偶发推理失败诊断说明_20261221.md`）。
 
 ## 验证状态快照（2026-12-22）
 
-- 65 个注册模型：全部走 `/hub/v2` V6 接口；已验证通过 **64**（NVIDIA 30/31，C550 34/34），仅 `pxdesign` 失败（见上）；`nise`（第 4 轮）、`mmseqs`（C550 重新部署后）当日通过测试 Hub 10019。
-- 修复轮次参考提交：cef4e16e → 4ea080e2 → 294532c9 → 2c950469 → d63facbb（最新）。
+- 65 个注册模型：全部走 `/hub/v2` V6 接口；测试 Hub 10019 已验证通过 **65/65**（NVIDIA 31/31，C550 34/34；pxdesign 第 5 轮、nise 第 4 轮、mmseqs C550 当日通过；生产同步待推进）。
+- 修复轮次参考提交：cef4e16e → 4ea080e2 → 294532c9 → 2c950469 → d63facbb → a5219286（最新，pxdesign 第 5 轮）。
 - 生产 Hub（10018）仅部分同步；修复验证统一先在测试 Hub 10019 通过，再同步生产。
-- 压测池 2026-12-22 为 62 个模型（NVIDIA 29 + C550 33；不含 pxdesign、nise、mmseqs，后三者通过/同步后扩到 65）。
+- 压测池 2026-12-22 为 62 个模型（NVIDIA 29 + C550 33；不含 pxdesign、nise、mmseqs；三者已通过测试 Hub，生产同步后可扩到 65；pxdesign 单任务约 19 分钟、属重模型）。
 
 ## 关键坑
 

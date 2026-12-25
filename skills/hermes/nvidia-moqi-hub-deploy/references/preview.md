@@ -65,3 +65,8 @@
 生产候选及测试均已完成 4 个模型的批次和 ZIP 验收。正式切流后按本次要求只核对路由、目录和运行实例。临时候选 `moqi-nvidia-71gb-candidate` 已停止，退出服务的旧 `moqi-hub-production/chai-1-pull-v2` Deployment 缩为 0，其 Pod 已退出。
 
 回滚材料位于 ECS 的 `/var/lib/moqi/nvidia-shared-workers-20261211/71gb`。如需撤回四个生产入口，恢复 `stage-edge-previous.conf` 和 `previous.env`，恢复测试 Worker 的 `<model>-deployment.json`，并移除对应的四条生产运行实例。回滚旧 Chai-1 Hub 时先从 0 恢复其 Deployment，再按原 Service 指向切换。
+
+## 模型修复部署记录（2026-12-25）
+
+- RFdiffusion2 只读 `.cache` 修复：`/scp-data/moqi/runtime/sitecustomize.py` sha256 `9be4d66008f9bc2d2d66839d40580a9972aa83650327096a04132d04f34d396e`、`/scp-data/moqi/rfdiffusion2/rfdiffusion2_adapter.py` sha256 `2894c3c7a53da868cedc2246f18db21cd16d2fad1b2c1a24897ba892f5bb12ce`、`/scp-data/moqi/models.json` sha256 `92e8041593e14f919fe2f1c3ba474ae65446c88afa633f6fb638cd12659a2cf6`；`LEGACY_ABSENT`。重建 `test/rfdiffusion2`（备份在 ECS `/tmp/rfdiffusion2-backup-20261225/deploy.yaml`），新 Pod `rfdiffusion2-6dbdfc6dcc-gp9wv`；原失败请求生产复测 `1CiMisXwdMGy6ezWiXVU4z` succeeded，1/1，约 71.9 秒，error_code=0，S3 非空。
+- EvoDiff：rootfs 核对 `biotite 1.6.0`、`biotraj 1.2.2` 后复测 `1CiMhQDaSpbms6zj8pLdRz` succeeded（约 8.5 秒）。

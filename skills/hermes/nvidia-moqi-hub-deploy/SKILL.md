@@ -1,7 +1,7 @@
 ---
 name: nvidia-moqi-hub-deploy
 description: "NVIDIA 科学模型在墨契(Moqi)平台部署/迁移/扩批/切 Worker/排障：GPFS 挂载 launcher、Hub 批次推理、模型运行实例、用户授权目录。"
-version: 1.0.0
+version: 1.1.0
 author: Hermes Agent
 license: MIT
 metadata:
@@ -53,6 +53,21 @@ metadata:
 - **生产/测试同模型**：两个 Hub 注册同一个实际 Worker，优先复用已占用显存分片的 Pod，运行实例按实际命名空间登记。保留两条现有 RabbitMQ vhost 连接和分别授权的 Worker token，把两路任务串行送到同一个推理进程。验收两路结果和跨环境批次隔离后，将重复的测试 Deployment 缩至 0，让测试 ModelInstance 指向实际共享负载。
 - **权重常驻**：先核对现场 adapter 对 `MOQI_INFER_MODE=resident` 的支持，再用 `deploy/nvidia/launcher/render.py <model> worker --resident` 渲染。对已有工作负载可只改容器环境变量，保留显式 MIG、只读 GPFS、模型 ID、Secret 引用和 MQ 队列。用两个连续任务检验同一个 Worker 的结果与权重复用。若显存指标不可读，记录实际可见的模型加载日志和限制。切换失败时回滚对应 Worker Deployment。
 
+## 模型侧修复部署（adapter / rootfs / 共享盘更新）
+
+模型侧把新 adapter、runtime 文件或导出 rootfs 写入 GPFS `/scp-data/moqi` 后，旧 Worker 进程仍可能持有旧模块缓存，**必须重建目标模型的 Pod** 才会生效；不能只确认共享盘文件已更新就判定完成。
+
+1. **核对共享盘**：在挂载 `/scp-data` 的 Worker 容器内核对 fix 单给出的 sha256：
+   `sha256sum /scp-data/moqi/runtime/sitecustomize.py /scp-data/moqi/<model>/<model>_adapter.py /scp-data/moqi/activate.py /scp-data/moqi/runtime/worker.py /scp-data/moqi/models.json`；
+   `/scp-data/moqi/sitecustomize.py` 必须不存在（`LEGACY_ABSENT`）。依赖变更的模型同时核对 `/scp-data/env/<model>/rootfs` 内包版本（如 EvoDiff 的 `biotite 1.6.0`、`biotraj 1.2.2`）。
+2. **只重建目标模型**：先备份 Deployment yaml；执行 `kubectl --kubeconfig=/root/.kube/kubeconfig-direct -n test rollout restart deploy/<model>`，等待 `rollout status --timeout=300s`；不要重启无关模型。带 `verify-release` init 的模型先同步 `args[2]` adapter sha256。
+3. **冷启动确认**：确认新 Pod AGE/startTime 已更新；只读代码根目录不得残留预热缓存（RFdiffusion2 检查 `/opt/RFdiffusion2/rf_diffusion/.cache` 不存在），任务缓存应落在任务 work 目录（`MOQI_SO3_CACHE_DIR`）。
+4. **原失败请求复测**：用相同输入与原参数提交到目标 Hub，验收 `status=succeeded`、子项 `error_code=0`、S3 路径非空，同时核对 worker 日志 completed/settled。
+
+**已落地案例（2026-12-25）**：
+- RFdiffusion2：修复只读 `.cache`（adapter 注入 `MOQI_SO3_CACHE_DIR` + `runtime/sitecustomize.py` 重写 SO3 cache）；共享盘哈希核对一致后只重建 `deploy/rfdiffusion2`，新 Pod `rfdiffusion2-6dbdfc6dcc-gp9wv` 冷启动，原请求复测批次 `1CiMisXwdMGy6ezWiXVU4z` succeeded（1/1，约 71.9 秒，error_code=0，S3 非空）。旧 Pod `rfdiffusion2-544bb66bd5-2ttmx` 未重建时会继续报 `OSError: [Errno 30] Read-only file system: '.cache'`（日志在 worker 容器 stdout）。
+- EvoDiff：rootfs 补 `biotite/biotraj` 后通过（`1CiMhQDaSpbms6zj8pLdRz` succeeded）。
+
 ## 切流收尾
 
 生产切流后按本次验收范围检查稳定入口（路由、目录、运行实例、队列）。确认旧版本和临时候选已无活动路由、队列消费或未完成任务后，停掉本次退出服务的旧 Pod 和临时候选工作负载。需要回滚时保留已脱敏的旧模板、镜像引用和恢复命令。逐模型核对最终 Pod 数与 MIG 占用，把清理结果同步到生产快照和交接记录。
@@ -80,6 +95,7 @@ metadata:
 9. ColabFold 交付 adapter 的常驻入口按 Click 调用，随镜像版本用 argparse，冒烟报 TypeError → 保留按需模式。
 10. Boltz2 按需路径需 wrapper 关闭 MIG 不支持的融合内核。
 11. **模型侧更新 adapter 后必须同步更新 Deployment 的 `verify-release` init 容器**：部分模型（如 openfold3、esmfold2-nvidia）Deployment 带 `verify-release` init，其 `args[2]` 硬编码「预期 adapter 的 sha256」。模型侧提交新 adapter 后若不同步更新该哈希，重启即 `RuntimeError: release mismatch: adapter`（Init:CrashLoopBackOff）。修复：`kubectl patch deploy <m> -n test --type json -p '[{"op":"replace","path":"/spec/template/spec/initContainers/0/args/2","value":"<新adapter sha256>"}]'`。新哈希从 `/scp-data/moqi/<tool>/<tool>_adapter.py` 的 `sha256sum` 取。其余不带该 init 的模型直接 rollout restart 即可。
+12. **共享盘修复不重建 Pod 不会生效**：即使 `/scp-data/moqi` 哈希已更新，旧 Worker 进程仍可能持有旧模块缓存；必须只重建目标 Deployment 并冷启动复测（RFdiffusion2 的 `.cache` 只读修复即为此类，未重建的旧 Pod 继续报 OSError；重建新 Pod 后原请求 1CiMisXwdMGy6ezWiXVU4z 通过）。
 
 ## Verification Checklist
 

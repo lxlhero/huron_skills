@@ -94,7 +94,7 @@ metadata:
 8. ESMFold2 的 18 GB MIG 在容器内只报 16 GiB，原精度模型加载失败 → BF16 + CUDA autocast（峰值 13.43 GiB）；2048 残基在注意力分配阶段仍触发 CUDA allocator/NVML 错误，需回 71 GB。
 9. ColabFold 交付 adapter 的常驻入口按 Click 调用，随镜像版本用 argparse，冒烟报 TypeError → 保留按需模式。
 10. Boltz2 按需路径需 wrapper 关闭 MIG 不支持的融合内核。
-11. **模型侧更新 adapter 后必须同步更新 Deployment 的 `verify-release` init 容器**：部分模型（如 openfold3、esmfold2-nvidia）Deployment 带 `verify-release` init，其 `args[2]` 硬编码「预期 adapter 的 sha256」。模型侧提交新 adapter 后若不同步更新该哈希，重启即 `RuntimeError: release mismatch: adapter`（Init:CrashLoopBackOff）。修复：`kubectl patch deploy <m> -n test --type json -p '[{"op":"replace","path":"/spec/template/spec/initContainers/0/args/2","value":"<新adapter sha256>"}]'`。新哈希从 `/scp-data/moqi/<tool>/<tool>_adapter.py` 的 `sha256sum` 取。其余不带该 init 的模型直接 rollout restart 即可。
+11. **模型侧更新 adapter/镜像后必须同步更新 Deployment 的 `verify-release` init 容器**：带 `verify-release` init 的模型（如 openfold3、esmfold2-nvidia、evodiff），其 args 依次为 `<model> <image-digest> <adapter-sha256> <worker-sha256>`。`models.json` 中模型镜像 digest 更新（如 EvoDiff 新镜像 `sha256:ad0dd1c5…`）后若不同步 args[1]，重启即 `RuntimeError: release mismatch: metadata`（Init:CrashLoopBackOff）；adapter 变更则需同步 args[2]，否则报 `release mismatch: adapter`。按实际变更字段用 `kubectl patch deploy <m> -n test --type json -p '[{"op":"replace","path":"/spec/template/spec/initContainers/0/args/<1|2>","value":"<新值>"}]'` 更新，再 rollout。其余不带该 init 的模型直接 rollout restart 即可。
 12. **共享盘修复不重建 Pod 不会生效**：即使 `/scp-data/moqi` 哈希已更新，旧 Worker 进程仍可能持有旧模块缓存；必须只重建目标 Deployment 并冷启动复测（RFdiffusion2 的 `.cache` 只读修复即为此类，未重建的旧 Pod 继续报 OSError；重建新 Pod 后原请求 1CiMisXwdMGy6ezWiXVU4z 通过）。
 
 ## Verification Checklist
